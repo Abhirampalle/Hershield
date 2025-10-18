@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Hershieldnew</string>
+	<string>HerShield</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>hershieldnew</string>
+	<string>HerShield</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -45,5 +45,47 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	
+	<!-- Emergency and Safety Features -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>HerShield needs microphone access to detect emergency voice commands like "help" when your phone is locked</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>HerShield needs location access to share your location during emergencies</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>HerShield needs location access to share your location during emergencies even when the app is in background</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>HerShield needs location access to share your location during emergencies</string>
+	<key>NSContactsUsageDescription</key>
+	<string>HerShield needs contacts access to select emergency contacts</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>HerShield needs speech recognition to detect emergency voice commands</string>
+	
+	<!-- Background Modes -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>location</string>
+		<string>processing</string>
+		<string>voip</string>
+	</array>
+	
+	<!-- Siri Integration -->
+	<key>NSSiriUsageDescription</key>
+	<string>HerShield uses Siri to detect emergency voice commands</string>
+	
+	<!-- Required for background audio processing -->
+	<key>AVAudioSessionCategory</key>
+	<string>AVAudioSessionCategoryPlayAndRecord</string>
+	<key>AVAudioSessionMode</key>
+	<string>AVAudioSessionModeMeasurement</string>
+	
+	<!-- Privacy - Microphone -->
+	<key>Privacy - Microphone Usage Description</key>
+	<string>HerShield needs microphone access to detect emergency voice commands like "help" when your phone is locked</string>
+	
+	<!-- Emergency SOS Feature -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Light</string>
+	
 </dict>
 </plist>

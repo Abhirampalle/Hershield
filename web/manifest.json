@@ -1,11 +1,11 @@
 {
-    "name": "hershieldnew",
-    "short_name": "hershieldnew",
+    "name": "HerShield",
+    "short_name": "HerShield",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#4CAF50",
+    "theme_color": "#4CAF50",
+    "description": "A women's safety app with heart rate monitoring and emergency features.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

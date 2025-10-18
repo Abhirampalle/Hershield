@@ -8,11 +8,17 @@ import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart';
 import 'package:send_message/send_message.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shake/shake.dart';
+import 'contacts_service.dart';
+import 'connectivity_service.dart';
+
+import 'mms_service.dart';
 
 import 'dart:io' show Platform;
 
 final speechToText = stt.SpeechToText();
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin = FlutterLocalNotificationsPlugin();
+final ConnectivityService _connectivityService = ConnectivityService();
 
 
 Future<void> initializeBackgroundService() async {
@@ -78,32 +84,34 @@ void onStart(ServiceInstance service) async {
 
   // Get emergency contact and settings
   final prefs = await SharedPreferences.getInstance();
-  final emergencyPhone = prefs.getString('emergency_phone') ?? '';
-  final emergencyName = prefs.getString('emergency_name') ?? '';
+  final contacts = await ContactsService.getContacts();
+  final firstContact = contacts.isNotEmpty ? contacts.first : null;
   final isServiceEnabled = prefs.getBool('service_enabled') ?? false;
 
-  print('Background service started. Service enabled: $isServiceEnabled, Phone: ${emergencyPhone.isNotEmpty ? "set" : "empty"}, Name: $emergencyName');
+  print('Background service started. Service enabled: $isServiceEnabled, Contacts: ${contacts.length}, First: ${firstContact?.name ?? "none"}');
 
   // Show initial status notification
-  await _showAppStatusNotification(isServiceEnabled, emergencyName);
+  await _showAppStatusNotification(isServiceEnabled, firstContact?.name ?? 'No contacts');
 
   service.on('stopService').listen((event) {
-    _updateAppStatusNotification(false, emergencyName); // Show inactive status
+    _updateAppStatusNotification(false, firstContact?.name ?? 'No contacts'); // Show inactive status
     service.stopSelf();
   });
 
-  if (!isServiceEnabled || emergencyPhone.isEmpty) {
+  if (!isServiceEnabled || contacts.isEmpty) {
     // Update notification to show inactive status
-    await _updateAppStatusNotification(false, emergencyName);
+    await _updateAppStatusNotification(false, firstContact?.name ?? 'No contacts');
     return;
   }
 
   // Start listening for voice commands
-  _startVoiceMonitoring(emergencyPhone, emergencyName, service);
+  _startVoiceMonitoring(service);
+  
+  // Start shake detection
+  _startShakeDetection(service);
 }
 
-void _startVoiceMonitoring(
-    String phone, String name, ServiceInstance service) async {
+void _startVoiceMonitoring(ServiceInstance service) async {
   // Check microphone permission status (don't request in background)
   final micStatus = await Permission.microphone.status;
   if (!micStatus.isGranted) {
@@ -121,11 +129,11 @@ void _startVoiceMonitoring(
 
             // Check for emergency keywords
             if (_isEmergencyPhrase(recognizedText)) {
-              await _triggerEmergency(phone, name);
+              await _triggerEmergency();
               speechToText.stop();
               // Restart listening after 2 seconds
               Future.delayed(const Duration(seconds: 2), () {
-                _startVoiceMonitoring(phone, name, service);
+                _startVoiceMonitoring(service);
               });
             }
           },
@@ -150,8 +158,17 @@ bool _isEmergencyPhrase(String text) {
   return keywords.any((keyword) => text.contains(keyword));
 }
 
-Future<void> _triggerEmergency(String phone, String name) async {
+Future<void> _triggerEmergency() async {
   try {
+    // Get contacts
+    final firstContact = await ContactsService.getFirstContact();
+    final allPhones = await ContactsService.getRecipientPhones();
+    
+    if (firstContact == null || allPhones.isEmpty) {
+      print('No emergency contacts found');
+      return;
+    }
+
     // Get current location
     final position = await Geolocator.getCurrentPosition(
       desiredAccuracy: LocationAccuracy.high,
@@ -173,21 +190,30 @@ Future<void> _triggerEmergency(String phone, String name) async {
           ),
     );
 
-    // Make emergency call
-    await FlutterPhoneDirectCaller.callNumber(phone);
+    // Make emergency call with connectivity checking and fallback to 100/108
+    try {
+      // Use connectivity service to handle emergency calling with fallback logic
+      final callSuccess = await _connectivityService.makeEmergencyCall(contactNumber: firstContact.phone);
+      
+      if (!callSuccess) {
+        print('Emergency call failed - will still send SMS as fallback');
+      }
+    } catch (e) {
+      print('Emergency call error: $e');
+      // Even if call fails, continue with SMS
+    }
 
-    // Send SMS with location (works offline - goes to queue)
-    String message = 'EMERGENCY ALERT from Emergency App! '
+    // Send emergency SMS message (no photos)
+    String message = '🚨 EMERGENCY ALERT from Emergency App! '
         'Location: https://maps.google.com/?q=${position.latitude},${position.longitude} '
         'Lat: ${position.latitude}, Long: ${position.longitude}';
-
-    await sendSMS(
+    
+    await MMSService.sendEmergencySMS(
       message: message,
-      recipients: [phone],
-      sendDirect: true,  // Skip confirmation dialog (Android only)
+      recipients: allPhones,
     );
 
-    print('Emergency triggered for $name at $phone');
+    print('Emergency triggered for ${firstContact.name} at ${firstContact.phone}');
   } catch (e) {
     print('Error triggering emergency: $e');
   }
@@ -234,4 +260,137 @@ Future<void> _showAppStatusNotification(bool isActive, String emergencyContactNa
 
 Future<void> _updateAppStatusNotification(bool isActive, String emergencyContactName) async {
   await _showAppStatusNotification(isActive, emergencyContactName);
+}
+
+void _startShakeDetection(ServiceInstance service) async {
+  // Initialize shake detector for background service
+  final shakeDetector = ShakeDetector.autoStart(
+    onPhoneShake: (ShakeEvent event) async {
+      await _triggerEmergencyFromShake();
+    },
+    minimumShakeCount: 3, // Require 3 shakes to trigger (more deliberate)
+    shakeSlopTimeMS: 800, // Longer time between shakes
+    shakeCountResetTime: 4000, // Reset after 4 seconds
+    shakeThresholdGravity: 2.8, // Slightly higher threshold for background
+  );
+  
+  print('Background shake detection started');
+}
+
+/// Show a persistent SOS notification that stays in the notification shade.
+/// Tapping the notification triggers immediate call and SMS via app handlers.
+Future<void> showPersistentSOSNotification() async {
+  print('Showing persistent SOS notification');
+  const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+    'sos_notification_channel',
+    'SOS Notification',
+    channelDescription: 'Persistent notification for immediate SOS actions',
+    importance: Importance.max,
+    priority: Priority.high,
+    showWhen: false,
+    ongoing: true,
+    autoCancel: false,
+    icon: '@mipmap/ic_launcher',
+    playSound: false,
+    enableVibration: false,
+  );
+
+  const NotificationDetails platformDetails = NotificationDetails(android: androidDetails);
+
+  try {
+    await flutterLocalNotificationsPlugin.show(
+      777, // SOS notification ID
+      'Emergency SOS',
+      'Tap here to call and send your location',
+      platformDetails,
+      payload: 'sos',
+    );
+    print('Persistent SOS notification shown');
+  } catch (e) {
+    print('Error showing persistent SOS notification: $e');
+  }
+}
+
+/// Hide the persistent SOS notification.
+Future<void> hidePersistentSOSNotification() async {
+  print('Hiding persistent SOS notification');
+  try {
+    await flutterLocalNotificationsPlugin.cancel(777);
+    print('Persistent SOS notification cancelled');
+  } catch (e) {
+    print('Error cancelling persistent SOS notification: $e');
+  }
+}
+
+/// Public method to trigger emergency from SafetyCheckpointService
+Future<void> triggerEmergencyFromCheckpoint() async {
+  print('Emergency triggered from safety checkpoint');
+  await _triggerEmergency();
+}
+
+Future<void> _triggerEmergencyFromShake() async {
+  try {
+    // Get contacts
+    final firstContact = await ContactsService.getFirstContact();
+    final allPhones = await ContactsService.getRecipientPhones();
+    
+    if (firstContact == null || allPhones.isEmpty) {
+      print('No emergency contacts found for shake trigger');
+      return;
+    }
+    
+    print('Emergency shake detected for ${firstContact.name}');
+    
+    // Get current location
+    final position = await Geolocator.getCurrentPosition(
+      desiredAccuracy: LocationAccuracy.high,
+    ).timeout(
+      const Duration(seconds: 10),
+      onTimeout: () async =>
+          await Geolocator.getLastKnownPosition() ??
+          Position(
+            latitude: 0,
+            longitude: 0,
+            timestamp: DateTime.now(),
+            accuracy: 0,
+            altitude: 0,
+            heading: 0,
+            speed: 0,
+            speedAccuracy: 0,
+            altitudeAccuracy: 0,
+            headingAccuracy: 0,
+          ),
+    );
+
+
+
+    // Make emergency call with connectivity checking and fallback to 100/108
+    try {
+      final callSuccess = await _connectivityService.makeEmergencyCall(contactNumber: firstContact.phone);
+      
+      if (callSuccess) {
+        print('Emergency call initiated to ${firstContact.phone} or emergency number');
+      } else {
+        print('Emergency call failed - no signal or permission issues');
+      }
+    } catch (e) {
+      print('Emergency call error in background: $e');
+      // Even if call fails, continue with SMS
+    }
+
+    // Send SMS with location to all contacts
+    String message = '🚨 EMERGENCY SOS from Emergency App! '
+        'Location: https://maps.google.com/?q=${position.latitude},${position.longitude} '
+        'Lat: ${position.latitude}, Long: ${position.longitude}';
+
+    await sendSMS(
+      message: message,
+      recipients: allPhones,
+      sendDirect: true,
+    );
+
+    print('Emergency triggered by shake for ${firstContact.name} at ${firstContact.phone} - SMS sent to all contacts');
+  } catch (e) {
+    print('Error triggering emergency from shake: $e');
+  }
 }

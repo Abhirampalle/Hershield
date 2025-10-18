@@ -1,4 +1,4 @@
-# hershieldnew
+# HerShield
 
 A new Flutter project.
 
